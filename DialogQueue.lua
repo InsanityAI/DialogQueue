@@ -1,7 +1,7 @@
 if Debug then Debug.beginFile "DialogQueue" end
 OnInit.root("DialogQueue", function(require)
     --[[
-    DialogQueue v1.2 by Insanity_AI
+    DialogQueue v1.3 by Insanity_AI
     ------------------------------------------------------------------------------
     A system that fixes WC3's default dialog behavior by hijacking Dialog natives:
         - Calling DialogDisplay on a new dialog when another dialog is currently being displayed
@@ -17,7 +17,6 @@ OnInit.root("DialogQueue", function(require)
 
     Requires:
         Total Initialization - https://www.hiveworkshop.com/threads/total-initialization.317099/
-        SetUtils - https://www.hiveworkshop.com/threads/setutils.353716/
         Defintive Doubly Linked List - https://www.hiveworkshop.com/threads/definitive-doubly-linked-list.354885/
 
     Installation:
@@ -55,7 +54,7 @@ DialogButtonWrapper API:
     DialogButtonWrapper.create(data)    -> creates a new DialogButtonWrapper
                                         -> data is an existing DialogButtonWrapper object to make another copy of.
     DialogButtonWrapper.text        - button's text (nillable)
-    DialogButtonWrapper.hotkey      - button's hotkey (must be either integer or nillable)
+    DialogButtonWrapper.hotkey      - button's hotkey (must be either single char or nillable)
     DialogButtonWrapper.triggers    - array of triggers to be executed when the button is clicked. (not nillable, must be at least empty table)
     DialogButtonWrapper.callback    - callback function for when dialog button has been clicked.
 
@@ -120,7 +119,7 @@ Functionality:
 
     ---@class DialogButtonWrapper
     ---@field text string
-    ---@field hotkey integer|nil --1 character only
+    ---@field hotkey string|nil --1 character only
     ---@field triggers trigger[]?
     ---@field callback fun(button: DialogButtonWrapper, dialog: DialogWrapper, player: player)?
     DialogButtonWrapper = {}
@@ -210,13 +209,13 @@ Functionality:
         end
 
         for _, buttonDefinition in ipairs(dialogDefinition.buttons) do
-            local button = oldDialogAddButton(dialog, buttonDefinition.text, buttonDefinition.hotkey)
+            local button = oldDialogAddButton(dialog, buttonDefinition.text, buttonDefinition.hotkey and string.byte(buttonDefinition.hotkey) or 0)
             currentDialogButtons[player][button] = buttonDefinition
         end
 
         if dialogDefinition.quitButton ~= nil then
             local quitButton = oldDialogAddQuitButton(dialog, dialogDefinition.quitButton.doScoreScreen,
-                dialogDefinition.quitButton.text, dialogDefinition.quitButton.hotkey)
+                dialogDefinition.quitButton.text, dialogDefinition.quitButton.hotkey and string.byte(dialogDefinition.quitButton.hotkey) or 0)
             currentDialogButtons[player][quitButton] = dialogDefinition.quitButton
         end
 
@@ -313,8 +312,11 @@ Functionality:
 
             ---@param dialog DialogWrapper
             DialogDestroy = function(dialog)
-                for player in SetUtils.getPlayersAll():elements() do
-                    DialogQueue.Dequeue(dialog, player)
+                for i = 0, bj_MAX_PLAYER_SLOTS, 1 do
+                    local player = Player(i)
+                    if GetPlayerController(player) == MAP_CONTROL_USER then
+                        DialogQueue.Dequeue(dialog, Player(i))
+                    end
                 end
                 dialog.buttons = {}
                 dialog.messageText = nil
@@ -336,7 +338,7 @@ Functionality:
             DialogAddButton = function(dialog, buttonText, hotkey)
                 local button = DialogButtonWrapper.create()
                 button.text = buttonText
-                button.hotkey = hotkey
+                button.hotkey = string.char(hotkey)
                 table.insert(dialog.buttons, button)
                 return button
             end
@@ -349,7 +351,7 @@ Functionality:
             DialogAddQuitButton = function(dialog, doScoreScreen, buttonText, hotkey)
                 local button = DialogQuitButtonWrapper.create()
                 button.text = buttonText
-                button.hotkey = hotkey
+                button.hotkey = string.char(hotkey)
                 button.doScoreScreen = doScoreScreen
                 dialog.quitButton = button
                 return button
@@ -390,16 +392,17 @@ Functionality:
     end
 
     OnInit.final(function(require)
-        require "SetUtils"
         require "LinkedList"
 
         local trigger = CreateTrigger()
-
-        for player in SetUtils.getPlayersAll():elements() do
-            local dialog = oldDialogCreate() -- dialog per player
-            playerDialog[player] = dialog --[[@as dialog]]
-            dialogQueues[player] = LinkedList.create()
-            oldTriggerRegisterDialogEvent(trigger, dialog)
+        for i = 0, bj_MAX_PLAYER_SLOTS do
+            local player = Player(i)
+            if GetPlayerController(player) == MAP_CONTROL_USER and GetPlayerSlotState(player) == PLAYER_SLOT_STATE_PLAYING then
+                local dialog = oldDialogCreate() -- dialog per player
+                playerDialog[player] = dialog --[[@as dialog]]
+                dialogQueues[player] = LinkedList.create()
+                oldTriggerRegisterDialogEvent(trigger, dialog)
+            end
         end
 
         TriggerAddAction(trigger, function()
@@ -413,11 +416,7 @@ Functionality:
             if dialog.callback ~= nil then dialog:callback(triggerPlayer) end
             if button.callback ~= nil then button:callback(dialog, triggerPlayer) end
 
-            local status, err = pcall(dialogNode.remove, dialogNode)
-            if status ~= true then
-                warn("Failed removing Dialog Node from Linked List. This is caused by the DialogWrapper being Dequeued by the callback function. In the future, please avoid this!")
-                warn("Error: " .. err)
-            end
+            pcall(dialogNode.remove, dialogNode)
             playerQueueActive[triggerPlayer] = nil
             displayNextDialog(triggerPlayer)
         end)
